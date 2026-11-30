@@ -61,6 +61,7 @@ const getCustomerBackupAccess$ = async (data) => {
         quickFilter: data.quickFilter,
         status: data.status,
         sortOrder: data.sortOrder,
+        backupFilter: data.backupFilter,
     }});
     return response.data;
 }

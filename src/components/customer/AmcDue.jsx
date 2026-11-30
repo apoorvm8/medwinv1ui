@@ -3,7 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import {reset} from '../../features/customer/customerSlice';
 import {customerAction$, getCustomers$} from '../../features/customer/customerThunk';
 import { DataGrid} from '@mui/x-data-grid';
-import {Card, CardHeader, CardContent, Button, TextField, Box, Divider, Tooltip, IconButton } from '@mui/material';
+import {Card, CardHeader, CardContent, Button, TextField, Box, Divider, Tooltip, IconButton, Typography } from '@mui/material';
 import {styles, CustomToolbar} from './../shared/CustomToolbar';
 import {DatePicker, LocalizationProvider} from '@mui/x-date-pickers';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
@@ -11,9 +11,31 @@ import dayjs from 'dayjs';
 import LockIcon from '@mui/icons-material/Lock';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
 import CheckIcon from '@mui/icons-material/Check';
+import SearchIcon from '@mui/icons-material/Search';
+import ClearIcon from '@mui/icons-material/Clear';
 import {toast} from 'react-toastify';
 import ConfirmDialog from '../shared/ConfirmDialog';
+import ColorLegend from '../shared/ColorLegend';
 
+// The services whose dates show under the customer's own in the Install DT and AMC DT columns, in
+// this order and colour. The customer's own dates keep the normal text colour.
+const services = [
+  {key: 'customer_backup', label: 'Web Backup', color: 'blue'},
+  {key: 'e_invoice', label: 'E-Invoice', color: 'green'},
+  {key: 'customer_stock_access', label: 'Stock Access', color: '#b58900'}, // dark yellow: plain yellow can't be read on white
+];
+
+const dateLegend = [{label: 'Customer', color: 'text.primary'}, ...services];
+
+// Marks the AMC dates inside the searched range: the reason a customer is listed.
+const inRangeHighlight = {backgroundColor: '#ffe3e3', borderRadius: '3px', padding: '0 3px', margin: '0 -3px'};
+
+// The date range sits above the grid: on phones one date per line with the two buttons below,
+// from sm the two dates side by side, and from md everything on one row.
+const dateFieldSx = {gridColumn: {xs: 'span 2', sm: 'auto'}};
+
+// A customer with all three services has four lines of dates, more than a default row fits.
+const getRowHeight = ({model}) => (services.every((service) => model[service.key]) ? 'auto' : null);
 
 const AmcDue = () => {
     const {isLoading} = useSelector(state => state.customer);
@@ -31,6 +53,7 @@ const AmcDue = () => {
     const [endDate, setEndDate] = useState(dayjs().endOf("month"));
     const [sortOrder, setSortOrder] = useState({field: 'acctno', sort: 'desc'})
     const [dateFilter, setDateFilter] = useState({});
+    const [loadedRange, setLoadedRange] = useState(null); // the AMC date range of the rows shown
     const [status, setStatus] = useState({value: '-1', text: 'All'});
     const [confirmDialog, setConfirmDialog] = useState(false);
     const [confirmData, setConfirmData] = useState(null);
@@ -45,16 +68,18 @@ const AmcDue = () => {
     useEffect(() => {
       // Make api hit here just to fetch root
       const getCustomers =  async () => {
+          const range = {from: startDate.format('YYYY-MM-DD'), to: endDate.format('YYYY-MM-DD')};
           let response = await dispatch(getCustomers$({
             page: page+1,
             pageSize: pageSize,
             quickFilter: quickFilter,
-            dateFilter: JSON.stringify({date1: startDate.format('YYYY-MM-DD'), date2: endDate.format('YYYY-MM-DD'), col: 'nextamcdate'}),
+            dateFilter: JSON.stringify({date1: range.from, date2: range.to}),
             sortOrder: JSON.stringify(sortOrder),
             status: JSON.stringify(status)
           })).unwrap();
           
           setStateRows(response.data.customers.data);
+          setLoadedRange(range);
           setPageCount((prevRowCountState) =>
             response.data.customers.last_page !== undefined
               ? response.data.customers.last_page
@@ -90,11 +115,20 @@ const AmcDue = () => {
     const searchAmcDue = () => {
       let startDate$ = startDate.format('YYYY-MM-DD');
       let endDate$ = endDate.format('YYYY-MM-DD');
+      setPage(0);
       setDateFilter({
         ...dateFilter,
         stateDate: startDate$,
         endDate: endDate$
       })
+    }
+
+    // Back to what the page opens with: the current month, from page 1.
+    const clearAmcDue = () => {
+      setStartDate(dayjs().startOf("month"));
+      setEndDate(dayjs().endOf("month"));
+      setPage(0);
+      setDateFilter({});
     }
 
     const refreshGrid = () => {
@@ -153,6 +187,37 @@ const AmcDue = () => {
       user?.permissions.includes('customer_master_view') &&
       user?.permissions.includes('customer_master_lock')
     );
+
+    // The dates come as DD/MM/YYYY; compare them with the range as YYYY-MM-DD.
+    const isInLoadedRange = (date) => {
+      if (!date || !loadedRange) {
+        return false;
+      }
+      const isoDate = date.split('/').reverse().join('-');
+      return isoDate >= loadedRange.from && isoDate <= loadedRange.to;
+    }
+
+    // One line per date: the customer's own, then each service the customer has. With
+    // highlightInRange, the dates inside the searched range are marked.
+    const renderDates = (row, customerField, serviceField, highlightInRange) => {
+      const lines = [
+        {key: 'customer', date: row[customerField]},
+        ...services
+          .filter((service) => row[service.key])
+          .map((service) => ({key: service.key, date: row[service.key][serviceField], color: service.color})),
+      ];
+
+      return (
+        <p>
+          {lines.map((line, index) => (
+            <Fragment key={line.key}>
+              {index > 0 && <br/>}
+              <span style={{color: line.color, ...(highlightInRange && isInLoadedRange(line.date) ? inRangeHighlight : {})}}>{line.date}</span>
+            </Fragment>
+          ))}
+        </p>
+      );
+    }
 
     const columns = [
       {
@@ -235,34 +300,7 @@ const AmcDue = () => {
         headerName: "Install Dt",
         sortingOrder: ['desc', 'asc'],
         renderHeader: () => <strong>Install DT</strong>,
-        renderCell: (params) => {
-          let row = params.row;
-          let cBackup = params.row.customer_backup;
-          let eInvoice = params.row.e_invoice;
-          return (
-            <Fragment>
-              <p>
-                <span>{row.installdate}</span>
-                {
-                  cBackup && (
-                    <Fragment>
-                      <br/>
-                      <span style={{color: 'blue'}}>{cBackup.install_date}</span>
-                    </Fragment>
-                  )
-                }
-                {
-                  eInvoice && (
-                    <Fragment>
-                      <br/>
-                      <span style={{color: 'green'}}>{eInvoice.install_date}</span>
-                    </Fragment>
-                  )
-                }
-              </p>
-            </Fragment>
-          )
-        }
+        renderCell: (params) => renderDates(params.row, 'installdate', 'install_date', false)
       },
       { 
         field: 'nextamcdate', width: 150,
@@ -270,34 +308,7 @@ const AmcDue = () => {
         sortingOrder: ['desc', 'asc'],
         headerName: 'Next Amc Dt',
         renderHeader: () => <strong>AMC DT</strong>,
-        renderCell: (params) => {
-          let row = params.row;
-          let cBackup = params.row.customer_backup;
-          let eInvoice = params.row.e_invoice;
-          return (
-            <Fragment>
-              <p>
-                <span>{row.nextamcdate}</span>
-                {
-                  cBackup && (
-                    <Fragment>
-                      <br/>
-                      <span style={{color: 'blue'}}>{cBackup.next_amc_date}</span>
-                    </Fragment>
-                  )
-                }
-                {
-                  eInvoice && (
-                    <Fragment>
-                      <br/>
-                      <span style={{color: 'green'}}>{eInvoice.next_amc_date}</span>
-                    </Fragment>
-                  )
-                }
-              </p>
-            </Fragment>
-          )
-        }
+        renderCell: (params) => renderDates(params.row, 'nextamcdate', 'next_amc_date', true)
       },
       { 
         field: 'amcamount',
@@ -318,10 +329,17 @@ const AmcDue = () => {
           <CardHeader title="AMC DUE"> 
           </CardHeader>
           <Divider/>
-          <Box sx={
-                    {mt: '1rem', display: 'flex', flexDirection: {xs: 'column', md: 'row'}, px: {xs: '6%'}, placeContent: 'center center',
-                     columnGap: '2%'}
-                  }>
+          <Box sx={{
+            mt: 3,
+            mx: 'auto',
+            px: 2,
+            maxWidth: {sm: 560, md: 'none'},
+            display: 'grid',
+            gridTemplateColumns: {xs: '1fr 1fr', md: 'repeat(2, 200px) auto auto'},
+            justifyContent: 'center',
+            alignItems: 'center',
+            gap: 2,
+          }}>
                 <LocalizationProvider dateAdapter={AdapterDayjs}>
                     <DatePicker
                         disableFuture
@@ -333,7 +351,7 @@ const AmcDue = () => {
                         onChange={(newValue) => {
                             setStartDate(newValue);
                         }}
-                        renderInput={(params) => <TextField sx={{mb: {xs: '1.5rem'}}} {...params} inputProps={{...params.inputProps, readOnly: true}} />}
+                        renderInput={(params) => <TextField {...params} size="small" fullWidth sx={dateFieldSx} inputProps={{...params.inputProps, readOnly: true}} />}
                         />
                     <DatePicker
                         label="End Date"
@@ -344,16 +362,24 @@ const AmcDue = () => {
                         onChange={(newValue) => {
                             setEndDate(newValue);
                         }}
-                        renderInput={(params) => <TextField {...params} inputProps={{...params.inputProps, readOnly: true}} />}
+                        renderInput={(params) => <TextField {...params} size="small" fullWidth sx={dateFieldSx} inputProps={{...params.inputProps, readOnly: true}} />}
                         />
                 </LocalizationProvider>
-                <Button onClick={searchAmcDue} sx={{alignSelf: {md: 'start'}, mt: {xs: '1rem', md: '0rem'}, py: {md: '1rem'}}} size="small" color="primary" variant="contained">Search</Button>
+                <Button onClick={searchAmcDue} variant="contained" startIcon={<SearchIcon/>} sx={{height: 40}}>Search</Button>
+                <Button onClick={clearAmcDue} variant="outlined" startIcon={<ClearIcon/>} sx={{height: 40}}>Clear</Button>
            </Box>
           <CardContent>
+            <ColorLegend items={dateLegend}>
+              <Box sx={{display: 'flex', alignItems: 'center', gap: 1}}>
+                <Box sx={{width: 20, height: 12, borderRadius: '3px', bgcolor: inRangeHighlight.backgroundColor}}/>
+                <Typography variant="body2">AMC date in range</Typography>
+              </Box>
+            </ColorLegend>
             <DataGrid
             sx={[styles.wrapText, styles.cellFontSize, styles.cellBold, styles.headerBold]}
             rows={stateRows}
             getRowId={(row) => row.acctno}
+            getRowHeight={getRowHeight}
             rowCount={totalRecords}
             loading={isLoading}
             columns={columns}
