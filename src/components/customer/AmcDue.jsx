@@ -342,7 +342,6 @@ const AmcDue = () => {
           }}>
                 <LocalizationProvider dateAdapter={AdapterDayjs}>
                     <DatePicker
-                        disableFuture
                         label="Start Date"
                         inputFormat='DD/MM/YYYY'
                         openTo="day"
@@ -350,6 +349,10 @@ const AmcDue = () => {
                         value={startDate}
                         onChange={(newValue) => {
                             setStartDate(newValue);
+                            // The range can't end before it starts: End Date moves to the end of that month.
+                            if (newValue && newValue.isAfter(endDate, 'day')) {
+                                setEndDate(newValue.endOf('month'));
+                            }
                         }}
                         renderInput={(params) => <TextField {...params} size="small" fullWidth sx={dateFieldSx} inputProps={{...params.inputProps, readOnly: true}} />}
                         />
@@ -358,6 +361,7 @@ const AmcDue = () => {
                         openTo="day"
                         inputFormat='DD/MM/YYYY'
                         views={['year', 'month', 'day']}
+                        minDate={startDate}
                         value={endDate}
                         onChange={(newValue) => {
                             setEndDate(newValue);
